@@ -243,13 +243,30 @@ describe('Personal V2.5 RustyFiles-inspired real command toolbar', () => {
 
   it('filters the current folder from the real right-side filter and restores the listing', async () => {
     await clickControl(FILTER);
-    const input = $('[data-file-browser-toolbar-filter-popover] input');
-    await input.waitForDisplayed({ timeout: 15000 });
-    await input.setValue('ABC');
-    await waitEntries([fixture.alpha]);
-    await input.setValue('');
-    await waitEntries([fixture.alpha, fixture.beta, fixture.empty, fixture.nested]);
-    await closePopup(FILTER_MENU);
+    const selector = FILTER_MENU + ' input';
+    const input = $(selector);
+    await clickControl(selector);
+    assert.ok(await browser.execute(sel => document.activeElement === document.querySelector(sel), selector), 'Actual filter input must have keyboard focus.');
+    const press = value => [{ type: 'keyDown', value }, { type: 'keyUp', value }];
+    const keys = actions => browser.performActions([{ type: 'key', id: 'v25ToolbarFilterKeyboard', actions }]);
+    try {
+      await keys([...press('A'), ...press('B'), ...press('C')]);
+      assert.equal(await input.getValue(), 'ABC');
+      await waitEntries([fixture.alpha]);
+      // WebDriver Element Clear/setValue('') may reset the raw DOM input
+      // without the input event Vue needs. Exercise the real user's edit
+      // instead: Ctrl+A, release the modifier, and press Backspace.
+      await keys([{ type: 'keyDown', value: '\uE009' }, ...press('a'), { type: 'keyUp', value: '\uE009' }, ...press('\uE003')]);
+      await browser.waitUntil(async () => (await input.getValue()) === ''
+        && !(await $(FILTER).getAttribute('class')).includes('file-browser-toolbar-filter__button--active'), {
+        timeout: 10000, interval: 100, timeoutMsg: 'Actual keyboard deletion must clear both the input and active filter state.',
+      });
+      await waitEntries([fixture.alpha, fixture.beta, fixture.empty, fixture.nested]);
+    }
+    finally {
+      await browser.releaseActions();
+      await closePopup(FILTER_MENU);
+    }
   });
 
   it('calculates all eligible direct child folder sizes through the real Tools action', async () => {

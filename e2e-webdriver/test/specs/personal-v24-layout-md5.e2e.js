@@ -295,6 +295,22 @@ async function geometry() {
       top: parseFloat(sidebarStyle.marginTop), bottom: parseFloat(sidebarStyle.marginBottom),
       left: parseFloat(sidebarStyle.marginLeft), right: parseFloat(sidebarStyle.marginRight),
     } : null;
+    const infoPanelElement = query('.navigator-page__info-panel');
+    const infoFrame = query('.navigator-page__main-resizable');
+    const mainPanelElement = [...(infoFrame?.children ?? [])].find(element => element.hasAttribute('data-panel') && element !== infoPanelElement);
+    const infoPanel = rect(infoPanelElement);
+    const infoContent = infoPanelElement?.querySelector('.navigator-page__info-panel-slide')
+      ?? query('.navigator-page__compact-header .info-panel');
+    const infoContentRect = rect(infoContent);
+    const infoContentStyle = infoContent ? getComputedStyle(infoContent) : null;
+    // The slide's visible class may linger when the outer splitter panel has
+    // already reached zero width. Verify the actual painted intersection with
+    // the clipping panel, not that an animated descendant merely exists.
+    const clip = infoPanel ?? infoContentRect;
+    const visibleWidth = clip && infoContentRect
+      ? Math.max(0, Math.min(clip.right, infoContentRect.right, innerWidth) - Math.max(clip.left, infoContentRect.left, 0)) : 0;
+    const visibleHeight = clip && infoContentRect
+      ? Math.max(0, Math.min(clip.bottom, infoContentRect.bottom, innerHeight) - Math.max(clip.top, infoContentRect.top, 0)) : 0;
     return {
       viewport: document.documentElement.clientWidth,
       viewportHeight: document.documentElement.clientHeight,
@@ -305,8 +321,16 @@ async function geometry() {
       sidebar: rect(sidebarElement),
       sidebarFrame: rect(query('.app-layout__body')),
       sidebarMargins,
-      infoPanel: rect(query('.navigator-page__info-panel')),
-      infoPanelVisible: Boolean(query('.navigator-page__info-panel-slide--visible') ?? query('.navigator-page__compact-header .info-panel')),
+      infoPanel,
+      infoPanelVisible: visibleWidth >= 5 && visibleHeight >= 5 && infoContentStyle?.visibility === 'visible'
+        && infoContentStyle.display !== 'none' && Number(infoContentStyle.opacity) > 0,
+      infoPanelVisibleWidth: visibleWidth,
+      infoPanelState: infoPanelElement?.getAttribute('data-state') ?? null,
+      infoPanelPercent: Number.parseFloat(infoPanelElement?.getAttribute('data-panel-size') ?? ''),
+      infoPanelPressed: query(selectors.actions + ' [data-personal-file-action="info-panel"]')?.getAttribute('aria-pressed') ?? null,
+      infoPanelFrameClosed: infoFrame?.classList.contains('navigator-page__main-resizable--info-panel-closed') ?? false,
+      mainPanel: rect(mainPanelElement),
+      mainPanelPercent: Number.parseFloat(mainPanelElement?.getAttribute('data-panel-size') ?? ''),
       sidebarToggle: rect(query(selectors.collapse)),
       treeToggle: rect(query(selectors.treeToggle)),
       treeOpen: query(selectors.treeToggle)?.getAttribute('aria-pressed') === 'true',
@@ -328,6 +352,13 @@ async function geometry() {
     navRow: NAV_ROW, collapse: COLLAPSE, treeToggle: TREE_TOGGLE,
     tree: TREE, treeCompact: TREE_COMPACT,
   });
+}
+
+function detailsPanelCollapsed(g) {
+  return g.infoPanel && g.mainPanel && !g.infoPanelVisible && g.infoPanel.width < 5
+    && g.infoPanelState === 'collapsed' && g.infoPanelPressed === 'false' && g.infoPanelFrameClosed
+    && Number.isFinite(g.infoPanelPercent) && g.infoPanelPercent < 0.5
+    && Number.isFinite(g.mainPanelPercent) && g.mainPanelPercent > 99.5;
 }
 
 function assertThreeRowGeometry(value) {
@@ -552,8 +583,8 @@ describe('Personal V2.4 true-entrypoint layout and MD5 regression', () => {
     const initial = await geometry();
     assertThreeRowGeometry(initial);
     assert.equal(initial.treeOpen, false, 'Fresh Personal V2.5 must start with the independent tree closed.');
-    assert.ok(!initial.infoPanelVisible && (initial.infoPanel?.width ?? 0) < 5,
-      'Fresh V2.4 details pane must be closed and must not consume file-list width.');
+    assert.ok(detailsPanelCollapsed(initial),
+      'Fresh details pane must truly be collapsed, with its toggle off and main panel at full width: ' + JSON.stringify(initial));
     assert.ok(initial.lastTab && initial.plus.left >= initial.lastTab.right - 2
       && initial.plus.left <= initial.lastTab.right + 28, 'Plus is not directly after the last fitting tab.');
 
@@ -596,17 +627,30 @@ describe('Personal V2.4 true-entrypoint layout and MD5 regression', () => {
     await browser.waitUntil(async () => Math.abs((await geometry()).tree.width - opened.tree.width) < 8,
       { timeout: 10000 });
     await setTreeVisible(false);
-    assertThreeRowGeometry(await geometry());
+    const beforeDetails = await geometry();
+    assertThreeRowGeometry(beforeDetails);
+    assert.ok(detailsPanelCollapsed(beforeDetails), 'Details must be closed before its real toggle test.');
     await clickFileAction('info-panel');
-    await browser.waitUntil(async () => {
-      const g = await geometry();
-      return g.infoPanelVisible && (g.infoPanel?.width ?? 0) > 50;
-    }, { timeout: 15000, interval: 150, timeoutMsg: 'Manual details pane control did not open the actual pane.' });
-    await clickFileAction('info-panel');
-    await browser.waitUntil(async () => {
-      const g = await geometry();
-      return !g.infoPanelVisible && (g.infoPanel?.width ?? 0) < 5;
-    }, { timeout: 15000, interval: 150, timeoutMsg: 'Manual details pane control did not release its width.' });
+    let detailsGeometry;
+    try {
+      await browser.waitUntil(async () => {
+        const g = detailsGeometry = await geometry();
+        return g.infoPanelVisible && g.infoPanelVisibleWidth > 50 && (g.infoPanel?.width ?? 0) > 50
+          && g.infoPanelState === 'expanded' && g.infoPanelPressed === 'true' && !g.infoPanelFrameClosed
+          && Number.isFinite(g.infoPanelPercent) && g.infoPanelPercent > 0
+          && Number.isFinite(g.mainPanelPercent) && g.mainPanelPercent < 99.5
+          && g.mainPanel && g.mainPanel.width < beforeDetails.mainPanel.width - 50;
+      }, { timeout: 15000, interval: 150, timeoutMsg: 'Manual details pane control did not open the actual pane or reduce main width.' });
+      await clickFileAction('info-panel');
+      await browser.waitUntil(async () => {
+        const g = detailsGeometry = await geometry();
+        return detailsPanelCollapsed(g) && Math.abs(g.mainPanel.width - beforeDetails.mainPanel.width) < 5;
+      }, { timeout: 15000, interval: 150, timeoutMsg: 'Manual details pane control did not release its width or restore the main panel.' });
+    }
+    catch (error) {
+      console.error('Actual details panel geometry', JSON.stringify({ before: beforeDetails, latest: detailsGeometry }));
+      throw error;
+    }
 
     await $(`${ACTIVE_NAV} [data-e2e-action="nav-search"]`).click();
     const scope = $('.global-search-view__scope-path');
