@@ -19,7 +19,6 @@ import { useI18n } from 'vue-i18n';
 import { PanelLeftOpenIcon, PanelLeftCloseIcon } from '@lucide/vue';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
-import { TabBar } from '@/modules/tab-bar';
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from '@/components/ui/resizable';
 import { useWorkspacesStore } from '@/stores/storage/workspaces';
 import { useUserSettingsStore } from '@/stores/storage/user-settings';
@@ -1422,7 +1421,6 @@ onUnmounted(() => {
     @refresh="refreshFileBrowsersAtPaths"
   />
   <div class="navigator-page">
-    <TabBar />
     <div class="navigator-page__main">
       <div
         class="navigator-page__workspace"

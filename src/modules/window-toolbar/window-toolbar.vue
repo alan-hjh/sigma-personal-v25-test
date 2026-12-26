@@ -9,6 +9,7 @@ import { useRoute } from 'vue-router';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import Spacer from './spacer.vue';
 import WindowActions from './window-actions.vue';
+import TabBar from '@/modules/tab-bar/tab-bar.vue';
 import { GlobalSearchToolbarButton } from '@/modules/global-search';
 import { LanShareReplaceDialog } from '@/modules/lan-share';
 import CommandPaletteToolbarButton from '@/modules/extensions/components/command-palette-toolbar-button.vue';
@@ -220,7 +221,11 @@ onBeforeUnmount(() => {
         v-show="!isNavigator"
         class="window-toolbar-extension-embed-teleport-target"
       />
-      <div class="window-toolbar-primary-teleport-target" />
+      <div class="window-toolbar-primary-teleport-target">
+        <!-- The titlebar owns navigator tabs; no page-scoped Teleport can
+             lose its destination during startup or route replacement. -->
+        <TabBar v-if="isNavigator" />
+      </div>
       <Spacer class="window-toolbar-spacer" />
       <div
         v-show="!isNavigator"

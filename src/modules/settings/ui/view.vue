@@ -212,6 +212,15 @@ watch(() => settingsStore.searchTarget, async (target) => {
   outline-offset: 1px;
 }
 
+/* A specific search result must be usable when focus arrives, rather than
+   remaining invisible for its category position's stagger delay. Ordinary
+   navigation and non-target cards retain their configured entrance motion. */
+.settings-view__section--target :deep(.animate-stagger-slide-up) {
+  animation: none;
+  opacity: 1;
+  transform: none;
+}
+
 .settings-view__result {
   display: flex;
   min-height: 52px;

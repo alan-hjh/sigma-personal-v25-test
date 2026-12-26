@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { mount, flushPromises } from '@vue/test-utils';
-import { defineComponent } from 'vue';
+import { defineComponent, nextTick } from 'vue';
+import { useRoute } from 'vue-router';
 import {
   beforeEach, describe, expect, it, vi,
 } from 'vitest';
@@ -14,7 +15,11 @@ const { route, startDragging, toggleMaximize, setSidebar } = vi.hoisted(() => ({
   toggleMaximize: vi.fn().mockResolvedValue(undefined),
   setSidebar: vi.fn(),
 }));
-vi.mock('vue-router', () => ({ useRoute: () => route }));
+vi.mock('vue-router', async () => {
+  const { reactive } = await import('vue');
+  const liveRoute = reactive(route);
+  return { useRoute: () => liveRoute };
+});
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ locale: { value: 'ch' } }) }));
 vi.mock('@/stores/storage/user-settings', async () => {
   const { reactive } = await import('vue');
@@ -35,6 +40,7 @@ vi.mock('@/utils/window-fullscreen', () => ({ toggleMainWindowMaximized: toggleM
 vi.mock('@/modules/global-search', () => ({ GlobalSearchToolbarButton: { template: '<button class="global-search-stub">Search</button>' } }));
 vi.mock('@/modules/lan-share', () => ({ LanShareReplaceDialog: { template: '<span />' } }));
 vi.mock('@/modules/extensions/components/command-palette-toolbar-button.vue', () => ({ default: { template: '<button class="command-palette-stub">Command</button>' } }));
+vi.mock('@/modules/tab-bar/tab-bar.vue', () => ({ default: { template: '<div class="tab-bar"><div class="tab">Fixture tab</div><button class="tab-bar__add-tab-button">+</button></div>' } }));
 vi.mock('../window-actions.vue', () => ({ default: { template: '<div class="window-actions"><button>Window action</button></div>' } }));
 
 function mountToolbar() {
@@ -75,6 +81,8 @@ describe('V2.3 actual titlebar and sidebar controls', () => {
     expect(wrapper.find('.window-toolbar-leading-teleport-target').isVisible()).toBe(false);
     expect(wrapper.find('.window-toolbar-secondary-teleport-target').isVisible()).toBe(false);
     expect(wrapper.find('.window-toolbar-primary-teleport-target').exists()).toBe(true);
+    expect(wrapper.get('.window-toolbar-primary-teleport-target > .tab-bar .tab').text()).toBe('Fixture tab');
+    expect(wrapper.find('.window-toolbar-primary-teleport-target > .tab-bar .tab-bar__add-tab-button').exists()).toBe(true);
     expect(wrapper.find('.global-search-stub').exists()).toBe(false);
     expect(wrapper.find('.command-palette-stub').exists()).toBe(false);
     expect(wrapper.find('.window-actions').exists()).toBe(true);
@@ -88,8 +96,27 @@ describe('V2.3 actual titlebar and sidebar controls', () => {
     expect(wrapper.find('.nav-sidebar-collapse').exists()).toBe(false);
     expect(wrapper.find('.global-search-stub').exists()).toBe(true);
     expect(wrapper.find('.command-palette-stub').exists()).toBe(true);
+    expect(wrapper.find('.tab-bar').exists()).toBe(false);
     expect(wrapper.find('.window-toolbar-secondary-teleport-target').isVisible()).toBe(true);
     wrapper.unmount();
+  });
+
+  it('owns exactly one tab rail across repeated route replacement, including settings and extension pages', async () => {
+    const liveRoute = useRoute() as unknown as { name: string };
+    const wrapper = mountToolbar();
+
+    try {
+      for (const name of ['home', 'navigator', 'settings', 'navigator', 'extensions', 'navigator']) {
+        liveRoute.name = name;
+        await nextTick();
+        const rails = wrapper.findAll('.window-toolbar-primary-teleport-target > .tab-bar');
+        expect(rails).toHaveLength(name === 'navigator' ? 1 : 0);
+        expect(rails.flatMap(rail => rail.findAll('.tab-bar__add-tab-button'))).toHaveLength(name === 'navigator' ? 1 : 0);
+      }
+    }
+    finally {
+      wrapper.unmount();
+    }
   });
 
   it('click toggles the persisted sidebar setting, icon labels and expanded state at narrow width', async () => {
