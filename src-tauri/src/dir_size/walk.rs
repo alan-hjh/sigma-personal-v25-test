@@ -3,9 +3,9 @@
 // Copyright © 2021 - present Aleksey Hoffman. All rights reserved.
 
 use super::{
-    assert_not_on_listing_pool, dir_size_result, get_current_timestamp, get_dir_mtime,
-    lower_current_thread_priority, set_cached_size, CacheEntry, CalculationProgress, DirSizeResult,
-    SizeStatus,
+    assert_not_on_listing_pool, dir_mtime_from_metadata, dir_size_result, get_current_timestamp,
+    get_dir_mtime, lower_current_thread_priority, set_cached_size, CacheEntry, CalculationProgress,
+    DirSizeResult, SizeStatus,
 };
 use crate::utils::normalize_path;
 use once_cell::sync::Lazy;
@@ -410,7 +410,7 @@ pub(super) fn calculate_dir_size(
     assert_not_on_listing_pool();
     let path_str = normalize_path(&path.to_string_lossy());
     let deadline = timeout.map(|limit| Instant::now() + limit);
-    let _root_metadata = match ordinary_walk_directory(path) {
+    let root_metadata = match ordinary_walk_directory(path) {
         Ok(metadata) => metadata,
         Err(error) => return super::error_result(&path_str, &read_error_message(&error)),
     };
@@ -423,8 +423,19 @@ pub(super) fn calculate_dir_size(
     if cancel_token.load(Ordering::SeqCst) {
         return super::cancelled_result(&path_str);
     }
-    if deadline.is_some_and(|limit| Instant::now() >= limit) {
-        return dir_size_result(&path_str, 0, SizeStatus::Partial, 0, 0, None);
+    if let (Some(limit), Some(deadline_at)) = (timeout, deadline) {
+        if Instant::now() >= deadline_at {
+            // Preflight may consume the entire budget before enumeration. Keep the
+            // same cache contract as a timed-out walk, but don't read the directory
+            // or issue another metadata query just to cache an unscanned result.
+            cache_totals(
+                &path_str,
+                &Totals::default(),
+                dir_mtime_from_metadata(&root_metadata),
+                CachedStatus::Partial(limit),
+            );
+            return dir_size_result(&path_str, 0, SizeStatus::Partial, 0, 0, None);
+        }
     }
     let root_entries = match open_walk_directory(path) {
         Ok(entries) => entries,
@@ -440,7 +451,7 @@ pub(super) fn calculate_dir_size(
         #[cfg(unix)]
         root_device: {
             use std::os::unix::fs::MetadataExt;
-            Some(_root_metadata.dev())
+            Some(root_metadata.dev())
         },
         stop: AtomicBool::new(cancel_token.load(Ordering::SeqCst)),
         timed_out: AtomicBool::new(false),

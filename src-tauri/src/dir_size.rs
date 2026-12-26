@@ -350,12 +350,18 @@ fn new_progress() -> CalculationProgress {
     }
 }
 
-fn get_dir_mtime(path: &Path) -> u64 {
-    path.metadata()
-        .and_then(|meta| meta.modified())
+fn dir_mtime_from_metadata(metadata: &std::fs::Metadata) -> u64 {
+    metadata
+        .modified()
         .ok()
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn get_dir_mtime(path: &Path) -> u64 {
+    path.metadata()
+        .map(|metadata| dir_mtime_from_metadata(&metadata))
         .unwrap_or(0)
 }
 

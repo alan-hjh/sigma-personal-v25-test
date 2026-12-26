@@ -1053,6 +1053,9 @@ fn directory_size_never_follows_linked_folder_as_root_or_descendant() {
 
     let stop = AtomicBool::new(false);
     let linked = calculate_dir_size(&link, Some(Duration::from_secs(5)), &stop, None);
+    let linked_without_budget = calculate_dir_size(&link, Some(Duration::ZERO), &stop, None);
+    assert_eq!(linked_without_budget.status, SizeStatus::Error);
+    assert!(get_cached_size(&normalize_path(&link.to_string_lossy())).is_none());
     let root = calculate_dir_size(&scan_root, Some(Duration::from_secs(5)), &stop, None);
     #[cfg(unix)]
     fs::remove_file(&link).unwrap();
@@ -1121,9 +1124,20 @@ fn timed_out_walk_is_reused_only_by_quick_requests() {
         None,
     );
     assert_eq!(result.status, SizeStatus::Partial);
+    assert_eq!(
+        (result.size, result.file_count, result.dir_count, result.skipped_count),
+        (0, 0, 0, 0)
+    );
 
+    // Zero budget stops before reading the directory, but must still retain
+    // the validated modification time and exact budget for a same-budget retry.
+    let cached = get_cached_size(&path).expect("preflight timeout cache entry");
+    assert_eq!(cached.status, SizeStatus::Partial);
+    assert_eq!(cached.partial_timeout, Some(Duration::ZERO));
+    assert_eq!(cached.dir_mtime, get_dir_mtime(temp_dir.path()));
     let quick = cached_dir_size_result(&path, Some(Duration::ZERO)).expect("partial cached");
     assert_eq!(quick.status, SizeStatus::Partial);
+    assert_eq!((quick.size, quick.file_count, quick.dir_count), (0, 0, 0));
     assert!(cached_dir_size_result(&path, Some(Duration::from_secs(1))).is_none());
     assert!(cached_dir_size_result(&path, None).is_none());
 
@@ -1136,6 +1150,35 @@ fn timed_out_walk_is_reused_only_by_quick_requests() {
     );
 
     invalidate_dir_size_cache(vec![path]);
+}
+
+#[test]
+fn zero_budget_preserves_cancellation_and_invalid_root_guards() {
+    let _lock = test_lock();
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let path = normalize_path(&temp_dir.path().to_string_lossy());
+    let cancelled = calculate_dir_size(
+        temp_dir.path(),
+        Some(Duration::ZERO),
+        &AtomicBool::new(true),
+        None,
+    );
+    assert_eq!(cancelled.status, SizeStatus::Cancelled);
+    assert!(get_cached_size(&path).is_none());
+
+    let file_path = temp_dir.path().join("plain.txt");
+    fs::write(&file_path, b"file").expect("write file");
+    let missing_path = temp_dir.path().join("missing");
+    for invalid_path in [file_path, missing_path] {
+        let result = calculate_dir_size(
+            &invalid_path,
+            Some(Duration::ZERO),
+            &AtomicBool::new(false),
+            None,
+        );
+        assert_eq!(result.status, SizeStatus::Error);
+        assert!(get_cached_size(&normalize_path(&invalid_path.to_string_lossy())).is_none());
+    }
 }
 
 #[test]
