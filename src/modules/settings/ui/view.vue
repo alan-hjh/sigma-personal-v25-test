@@ -215,6 +215,7 @@ watch(() => settingsStore.searchTarget, async (target) => {
 /* A specific search result must be usable when focus arrives, rather than
    remaining invisible for its category position's stagger delay. Ordinary
    navigation and non-target cards retain their configured entrance motion. */
+
 .settings-view__section--target :deep(.animate-stagger-slide-up) {
   animation: none;
   opacity: 1;
