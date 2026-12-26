@@ -1,0 +1,18 @@
+/* Root tokens reach dialogs, menus and tooltips teleported to body as well as
+   the normal window. rem typography scales independently of WebView zoom. */
+
+:root {
+  font-size: var(--personal-font-size, 16px);
+}
+
+.shortcut {
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  margin-left: 8px;
+  background-color: hsl(var(--foreground) / 15%);
+  color: hsl(var(--foreground) / 80%);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.5;
+}

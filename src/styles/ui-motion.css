@@ -1,0 +1,102 @@
+/* Decorative UI motion is optional. Keep progress and wait indicators alive,
+ * and complete state transitions promptly instead of holding hit testing. */
+
+:root[data-sigma-motion="reduced"] {
+  scroll-behavior: auto;
+}
+
+:root[data-sigma-motion="reduced"] :where(*, *::before, *::after) {
+  scroll-behavior: auto !important;
+  transition-delay: 0ms !important;
+  transition-duration: .01ms !important;
+}
+
+:root[data-sigma-motion="reduced"] :where(
+  .sigma-ui-context-menu-content,
+  .sigma-ui-context-menu-sub-content,
+  .sigma-ui-dropdown-menu-content,
+  .sigma-ui-dropdown-menu-sub-content,
+  .sigma-ui-dialog-content,
+  .sigma-ui-dialog-scroll-content,
+  .sigma-ui-dialog-overlay,
+  .sigma-ui-popover-content,
+  .sigma-ui-combobox-list,
+  .sigma-ui-select-content,
+  .sigma-ui-tooltip-content,
+  .sigma-ui-collapsible-content,
+  .sigma-ui-switch__thumb
+) {
+  animation-delay: 0ms !important;
+  animation-duration: .01ms !important;
+}
+
+:root[data-sigma-motion="reduced"] :where(
+  .animate-stagger-slide-up,
+  .animate-dashboard-content,
+  .animate-fade-in:not(.sigma-ui-skeleton),
+  .animate-fade-in-fast:not(.sigma-ui-skeleton),
+  .animate-fade-in-x2:not(.sigma-ui-skeleton)
+) {
+  animation: none !important;
+  opacity: 1;
+  transform: none;
+}
+
+:root[data-sigma-motion="reduced"] [data-v-wave-container-internal] {
+  opacity: 0 !important;
+}
+
+:root[data-sigma-motion="reduced"] :where(.sigma-ui-skeleton) {
+  --animate-fade-in-duration: 0s !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    scroll-behavior: auto;
+  }
+
+  :root :where(*, *::before, *::after) {
+    scroll-behavior: auto !important;
+    transition-delay: 0ms !important;
+    transition-duration: .01ms !important;
+  }
+
+  :root :where(
+    .sigma-ui-context-menu-content,
+    .sigma-ui-context-menu-sub-content,
+    .sigma-ui-dropdown-menu-content,
+    .sigma-ui-dropdown-menu-sub-content,
+    .sigma-ui-dialog-content,
+    .sigma-ui-dialog-scroll-content,
+    .sigma-ui-dialog-overlay,
+    .sigma-ui-popover-content,
+    .sigma-ui-combobox-list,
+    .sigma-ui-select-content,
+    .sigma-ui-tooltip-content,
+    .sigma-ui-collapsible-content,
+    .sigma-ui-switch__thumb
+  ) {
+    animation-delay: 0ms !important;
+    animation-duration: .01ms !important;
+  }
+
+  :root :where(
+    .animate-stagger-slide-up,
+    .animate-dashboard-content,
+    .animate-fade-in:not(.sigma-ui-skeleton),
+    .animate-fade-in-fast:not(.sigma-ui-skeleton),
+    .animate-fade-in-x2:not(.sigma-ui-skeleton)
+  ) {
+    animation: none !important;
+    opacity: 1;
+    transform: none;
+  }
+
+  :root [data-v-wave-container-internal] {
+    opacity: 0 !important;
+  }
+
+  :root :where(.sigma-ui-skeleton) {
+    --animate-fade-in-duration: 0s !important;
+  }
+}

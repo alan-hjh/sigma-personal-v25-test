@@ -1,0 +1,170 @@
+# Explicitly dispatched standard hosted Windows test; never self-hosted/paid.
+# No production registration, credentials, user profiles, or screenshots from a user's PC.
+name: Sigma Personal V2.5 Windows regression
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: personal-v25-windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  regression:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CI: 'true'
+    steps:
+      - name: Check out this exact source snapshot (read only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Node.js 24.24.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Prepare test-owned directories and integrity probe
+        id: host
+        run: |
+          $ErrorActionPreference='Stop'
+          $root = Join-Path $env:RUNNER_TEMP ('sfm-v25-' + [Guid]::NewGuid().ToString('N').Substring(0,8))
+          if (Test-Path -LiteralPath $root) { throw 'Test root already exists' }
+          New-Item -ItemType Directory -Path $root, (Join-Path $root 'reports'), (Join-Path $root 'publish'), (Join-Path $root 'target') | Out-Null
+          New-Item -ItemType File -Path (Join-Path $root 'owned-ci-root') | Out-Null
+          "SFM_CI_ROOT=$root" >> $env:GITHUB_ENV
+          "CARGO_TARGET_DIR=$(Join-Path $root 'target')" >> $env:GITHUB_ENV
+          "SFM_E2E_ARTIFACTS_DIR=$(Join-Path $root 'reports\webdriver')" >> $env:GITHUB_ENV
+          $id=[Security.Principal.WindowsIdentity]::GetCurrent()
+          $principal=[Security.Principal.WindowsPrincipal]::new($id)
+          $groups=& "$env:SystemRoot\System32\whoami.exe" /groups /fo csv /nh
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot verify integrity SID' }
+          $labels=@([regex]::Matches(($groups -join "`n"),'S-1-16-\d+') | ForEach-Object Value | Sort-Object -Unique)
+          $medium = !$id.IsSystem -and !$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -and [Environment]::UserInteractive -and $labels.Count -eq 1 -and ($labels[0] -in 'S-1-16-8192','S-1-16-8448')
+          "medium=$($medium.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "Windows UI medium interactive eligible = $medium; integrity SID = $($labels -join ',')" | Set-Content (Join-Path $root 'reports\host.txt')
+          "### Windows regression" >> $env:GITHUB_STEP_SUMMARY
+          "- Exact checked-out source: ``$env:GITHUB_SHA``" >> $env:GITHUB_STEP_SUMMARY
+          "- Real Medium interactive UI eligible: **$medium**. No security setting changes." >> $env:GITHUB_STEP_SUMMARY
+          if (!$medium) { '- Real WebView2 mouse and Release startup measurement: **BLOCKED by runner integrity/desktop**; no simulated PASS. Home standard-user acceptance remains required.' >> $env:GITHUB_STEP_SUMMARY }
+      - name: Pin existing tested Rust MSVC toolchain
+        run: |
+          rustup toolchain install 1.100.1-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Required Rust toolchain unavailable' }
+          'RUSTUP_TOOLCHAIN=1.100.1-x86_64-pc-windows-msvc' >> $env:GITHUB_ENV
+          rustup run 1.100.1-x86_64-pc-windows-msvc rustc --version
+          if ($LASTEXITCODE -ne 0) { throw 'Rust verification failed' }
+      - name: Locked frontend dependencies
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+      - name: Frontend cumulative checks
+        run: |
+          npm run ts 2>&1 | Tee-Object (Join-Path $env:SFM_CI_ROOT 'reports\ts.txt')
+          if ($LASTEXITCODE -ne 0) { throw 'TypeScript failed' }
+          npm run lint:check 2>&1 | Tee-Object (Join-Path $env:SFM_CI_ROOT 'reports\lint.txt')
+          if ($LASTEXITCODE -ne 0) { throw 'Lint failed' }
+          npm run test:unit:run -- --maxWorkers=2 2>&1 | Tee-Object (Join-Path $env:SFM_CI_ROOT 'reports\vitest.txt')
+          if ($LASTEXITCODE -ne 0) { throw 'Frontend tests failed' }
+          npm run build-only 2>&1 | Tee-Object (Join-Path $env:SFM_CI_ROOT 'reports\vite.txt')
+          if ($LASTEXITCODE -ne 0) { throw 'Vite production failed' }
+          '- Frontend TypeScript, ESLint, Stylelint, Vitest and Vite production: **PASS**.' >> $env:GITHUB_STEP_SUMMARY
+      - name: All native Rust library tests (isolated synthetic registry only)
+        run: |
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --test-threads=1 2>&1 | Tee-Object (Join-Path $env:SFM_CI_ROOT 'reports\rust.txt')
+          if ($LASTEXITCODE -ne 0) { throw 'Native tests failed' }
+          '- Native Rust cumulative tests: **PASS** on this runner. Synthetic registry only, not production association.' >> $env:GITHUB_STEP_SUMMARY
+      - name: Native drag protocol tests (not a mapped-drive interaction)
+        run: |
+          & ./scripts/test-personal-v25-drag-native.ps1 -ProbeDirectory (Join-Path $env:SFM_CI_ROOT 'drag-probe') 2>&1 | Tee-Object (Join-Path $env:SFM_CI_ROOT 'reports\drag.txt')
+          if ($LASTEXITCODE -ne 0) { throw 'Native drag tests failed' }
+          '- Native synthetic CF_HDROP/COM tests: **PASS**. Real network drive, UNC, terminal drag and clipboard opt-in cases: NOT RUN.' >> $env:GITHUB_STEP_SUMMARY
+      - name: WebDriver dependencies and static test runner checks
+        run: |
+          npm ci --prefix e2e-webdriver --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'WebDriver npm ci failed' }
+          $helpers = @(Get-ChildItem e2e-webdriver/scripts, e2e-webdriver/test/helpers -Filter '*.node-test.mjs' -File | ForEach-Object FullName)
+          if ($helpers.Count -lt 3) { throw 'Expected helper tests missing' }
+          node --test @helpers 2>&1 | Tee-Object (Join-Path $env:SFM_CI_ROOT 'reports\webdriver-helpers.txt')
+          if ($LASTEXITCODE -ne 0) { throw 'WebDriver helper tests failed' }
+      - name: Install exact official driver and verify signature (only Medium interactive)
+        if: steps.host.outputs.medium == 'true'
+        run: |
+          cargo install tauri-driver --version 2.1.0 --locked --root (Join-Path $env:SFM_CI_ROOT 'driver')
+          if ($LASTEXITCODE -ne 0) { throw 'Official tauri-driver installation failed' }
+          npm run test:e2e:webdriver:install-edge-driver
+          if ($LASTEXITCODE -ne 0) { throw 'Matching official msedgedriver unavailable' }
+          $edge=(Resolve-Path 'e2e-webdriver/.drivers/msedgedriver.exe').Path
+          $sig=Get-AuthenticodeSignature -LiteralPath $edge
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft') { throw 'Matching Edge driver signature not verified' }
+          "SFM_MS_EDGE_DRIVER_PATH=$edge" >> $env:GITHUB_ENV
+          "SFM_TAURI_DRIVER_PATH=$(Join-Path $env:SFM_CI_ROOT 'driver\bin\tauri-driver.exe')" >> $env:GITHUB_ENV
+      - name: Actual Debug WebView2 regression (only Medium interactive; no system integration writes)
+        if: steps.host.outputs.medium == 'true'
+        run: |
+          npm run tauri -- build --debug --no-bundle
+          if ($LASTEXITCODE -ne 0) { throw 'Debug build failed' }
+          $env:SFM_SKIP_TAURI_BUILD_FOR_WEBDRIVER='1'
+          $specs=@('personal-v1-navigation.e2e.js','personal-v24-layout-md5.e2e.js','personal-v24-integration-status.e2e.js','personal-v25-box-selection.e2e.js','personal-v25-toolbar.e2e.js','personal-v25-six-views.e2e.js','personal-v25-context-menu.e2e.js','personal-v25-settings-search.e2e.js')
+          foreach ($spec in $specs) {
+            npm --prefix e2e-webdriver run test -- --spec "./test/specs/$spec" 2>&1 | Tee-Object (Join-Path $env:SFM_CI_ROOT "reports\$spec.txt")
+            if ($LASTEXITCODE -ne 0) { throw "Actual WebView2 spec failed: $spec" }
+          }
+          '- Actual Medium WebView2 historical and V2.5 pointer specs: **PASS** for applicable cases; optional cases remain explicitly skipped.' >> $env:GITHUB_STEP_SUMMARY
+      - name: Actual Debug input performance on fixtures (only Medium interactive)
+        if: steps.host.outputs.medium == 'true'
+        run: |
+          $env:SFM_SKIP_TAURI_BUILD_FOR_WEBDRIVER='1'
+          $env:SFM_E2E_PERFORMANCE='1'
+          npm --prefix e2e-webdriver run test -- --spec './test/specs/personal-v25-performance.e2e.js' 2>&1 | Tee-Object (Join-Path $env:SFM_CI_ROOT 'reports\input-performance.txt')
+          if ($LASTEXITCODE -ne 0) { throw 'Actual input performance scenario could not be verified' }
+          '- Actual Debug input-to-observed timings on 100/1000/10000 synthetic files; includes WebDriver overhead, not a RustyFiles comparison.' >> $env:GITHUB_STEP_SUMMARY
+      - name: Release build from clean test-owned target
+        if: success() && steps.host.outcome == 'success'
+        id: release
+        run: |
+          # Only after all core and applicable GUI gates have passed. The
+          # explicit runner BLOCKED status is retained if GUI was unavailable.
+          $root=[IO.Path]::GetFullPath($env:SFM_CI_ROOT)
+          $target=[IO.Path]::GetFullPath($env:CARGO_TARGET_DIR)
+          if (!(Test-Path -LiteralPath (Join-Path $root 'owned-ci-root') -PathType Leaf) -or $target -ne (Join-Path $root 'target')) { throw 'Refusing to clear an unowned Cargo target' }
+          if ((Get-Item -LiteralPath $target).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Target directory is a reparse point' }
+          Remove-Item -LiteralPath $target -Recurse -Force
+          New-Item -ItemType Directory -Path $target | Out-Null
+          npm run tauri:build:portable -- --target x86_64-pc-windows-msvc --no-bundle 2>&1 | Tee-Object (Join-Path $root 'reports\release.txt')
+          if ($LASTEXITCODE -ne 0) { throw 'Windows Release build failed' }
+          $built=Join-Path $target 'x86_64-pc-windows-msvc\release\sigma-file-manager.exe'
+          if (!(Test-Path -LiteralPath $built -PathType Leaf)) { throw 'Expected release output missing' }
+          Copy-Item -LiteralPath $built -Destination (Join-Path $root 'publish\SigmaPersonalV25.exe')
+          Copy-Item -LiteralPath LICENSE.md, README.personal.zh-CN.md, PRIVACY_POLICY.md -Destination (Join-Path $root 'publish')
+          $sha=(Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $root 'publish\SigmaPersonalV25.exe')).Hash
+          "SHA256 $sha" | Set-Content (Join-Path $root 'publish\SHA256.txt')
+          '- Unsigned Release EXE built (candidate, not home-machine acceptance).' >> $env:GITHUB_STEP_SUMMARY
+          "- EXE hash: ``$sha``" >> $env:GITHUB_STEP_SUMMARY
+      - name: Release startup synthetic timing (only Medium interactive)
+        if: steps.host.outputs.medium == 'true' && steps.release.outcome == 'success'
+        run: |
+          foreach ($count in @(100,1000,10000)) {
+            $scenario=Join-Path $env:SFM_CI_ROOT "startup-$count"
+            & ./scripts/test-personal-v25-startup-profile.ps1 -Binary (Join-Path $env:SFM_CI_ROOT 'publish\SigmaPersonalV25.exe') -OutputDirectory $scenario -FileCount $count -WarmRuns 5
+            Copy-Item -LiteralPath (Join-Path $scenario 'startup-results.json') -Destination (Join-Path $env:SFM_CI_ROOT "reports\startup-results-$count.json")
+          }
+          '- Real Release synthetic startup phase samples recorded; first-content/Responding timing is not a substitute for actual pointer interaction.' >> $env:GITHUB_STEP_SUMMARY
+      - name: Upload only synthetic CI reports and candidate
+        if: always() && steps.host.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigma-personal-v25-windows-${{ github.run_id }}
+          path: |
+            ${{ env.SFM_CI_ROOT }}/reports/*.txt
+            ${{ env.SFM_CI_ROOT }}/reports/startup-results-*.json
+            ${{ env.SFM_CI_ROOT }}/publish/*
+          retention-days: 5
+          if-no-files-found: error
