@@ -87,7 +87,12 @@ async function observe() {
     const blank = point => {
       if (!within(point)) return false;
       const hit = document.elementFromPoint(point.x, point.y);
-      return !!hit && viewport.contains(hit) && !hit.closest('[data-entry-path],button,input,textarea,select,a,[data-orientation],.sigma-ui-scroll-area-scrollbar');
+      if (!hit || !viewport.contains(hit)) return false;
+      // Resizable panel groups above the viewport also have data-orientation.
+      // Only controls, entries and scrollbar blockers INSIDE this viewport
+      // can disqualify a genuine empty point in its rendered file list.
+      const blocker = hit.closest('[data-entry-path],button,input,textarea,select,a,[contenteditable],[role="checkbox"],[role="scrollbar"],[data-orientation],.sigma-ui-scroll-area-scrollbar');
+      return !blocker || blocker === viewport || !viewport.contains(blocker);
     };
     const rowNodes = [...entries.querySelectorAll('[data-entry-path]')];
     const rows = rowNodes.map(node => {

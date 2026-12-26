@@ -20,6 +20,9 @@ const NAV = '[data-e2e-root="personal-v22-navigation"]';
 const TOOLS = PRIMARY + ' [data-personal-file-action="overflow"]';
 const FILTER = RIGHT + ' [data-e2e-action="toolbar-filter"]';
 const SUMMARY = '[data-e2e-root="folder-size-batch-status"]';
+const TOOLS_MENU = '.personal-toolbar-overflow-menu';
+const LAYOUT_MENU = '.personal-layout-panel';
+const FILTER_MENU = '[data-file-browser-toolbar-filter-popover]';
 const ENTRIES = '[data-e2e-root="file-browser-entries"] [data-entry-path]';
 const FILE_ORDER = ['cut', 'copy', 'paste', 'rename', 'share', 'delete'];
 const normalize = value => String(value ?? '').replaceAll('\\', '/').replace(/\/$/, '').toLowerCase();
@@ -86,6 +89,14 @@ async function waitEntries(paths) {
   });
 }
 
+async function closePopup(selector) {
+  const popup = $(selector);
+  if (await popup.isExisting() && await popup.getAttribute('data-state') === 'open') await browser.keys('Escape');
+  // Wait through the actual exit animation and portal removal before another
+  // pointer action, rather than leave an overlay to contaminate later tests.
+  await popup.waitForExist({ reverse: true, timeout: 15000 });
+}
+
 async function enabledAction(key) {
   const direct = PRIMARY + ` [data-personal-file-action="${key}"]`;
   if (await $(direct).isExisting()) return $(direct).isEnabled();
@@ -97,7 +108,7 @@ async function enabledAction(key) {
     return await overflow.isEnabled() && (await overflow.getAttribute('data-disabled')) === null;
   }
   finally {
-    await browser.keys('Escape');
+    await closePopup(TOOLS_MENU);
   }
 }
 
@@ -124,6 +135,11 @@ describe('Personal V2.5 RustyFiles-inspired real command toolbar', () => {
     await waitEntries([fixture.alpha, fixture.beta, fixture.empty, fixture.nested]);
   });
 
+  afterEach(async () => {
+    await browser.releaseActions();
+    for (const selector of [TOOLS_MENU, LAYOUT_MENU, FILTER_MENU]) await closePopup(selector);
+  });
+
   after(async () => {
     if (!fixture) return;
     try {
@@ -143,12 +159,14 @@ describe('Personal V2.5 RustyFiles-inspired real command toolbar', () => {
     assert.deepEqual(visible, FILE_ORDER.slice(0, visible.length));
     // All remaining primary actions must be present in the actual Tools menu.
     await clickControl(TOOLS);
-    const overflow = await browser.execute(order => [...document.querySelectorAll('[data-personal-overflow-action]')]
-      .map(node => node.getAttribute('data-personal-overflow-action')).filter(key => order.includes(key)), FILE_ORDER);
-    assert.deepEqual(overflow, FILE_ORDER.slice(visible.length));
-    assert.ok(await $(dataOverflow('comparison')).isDisplayed(), 'Comparison must live in Tools.');
-    assert.ok(!(await $(RIGHT + ' [data-personal-file-action="comparison"]').isExisting()));
-    await browser.keys('Escape');
+    try {
+      const overflow = await browser.execute(order => [...document.querySelectorAll('[data-personal-overflow-action]')]
+        .map(node => node.getAttribute('data-personal-overflow-action')).filter(key => order.includes(key)), FILE_ORDER);
+      assert.deepEqual(overflow, FILE_ORDER.slice(visible.length));
+      await $(dataOverflow('comparison')).waitForDisplayed({ timeout: 15000 });
+      assert.ok(!(await $(RIGHT + ' [data-personal-file-action="comparison"]').isExisting()));
+    }
+    finally { await closePopup(TOOLS_MENU); }
     for (const selector of [
       FILTER,
       RIGHT + ' [data-personal-file-action="sort-view"]',
@@ -158,10 +176,13 @@ describe('Personal V2.5 RustyFiles-inspired real command toolbar', () => {
     ]) await $(selector).waitForDisplayed({ timeout: 15000 });
     assert.ok(!(await $(NAV + ' [data-e2e-action="toolbar-filter"]').isExisting()), 'Filter must not be duplicated in address row.');
     await clickControl(RIGHT + ' [data-e2e-action="view-layout-panel"]');
-    const layouts = await browser.execute(() => [...document.querySelectorAll('[data-layout-choice]')]
-      .map(node => node.getAttribute('data-layout-choice')));
-    assert.deepEqual(layouts, ['list', 'compact-list', 'cards', 'grid', 'photos', 'columns']);
-    await browser.keys('Escape');
+    try {
+      await $('[data-layout-choice="list"]').waitForDisplayed({ timeout: 15000 });
+      const layouts = await browser.execute(() => [...document.querySelectorAll('[data-layout-choice]')]
+        .map(node => node.getAttribute('data-layout-choice')));
+      assert.deepEqual(layouts, ['list', 'compact-list', 'cards', 'grid', 'photos', 'columns']);
+    }
+    finally { await closePopup(LAYOUT_MENU); }
   });
 
   it('keeps the actual hover hint and its floating wrapper nonblocking for the real toolbar', async () => {
@@ -180,10 +201,26 @@ describe('Personal V2.5 RustyFiles-inspired real command toolbar', () => {
         && getComputedStyle(wrapper).pointerEvents === 'none';
     }, label), { timeout: 15000, interval: 100, timeoutMsg: 'Actual visible tooltip wrapper can block controls.' });
     await clickControl(TOOLS);
-    await $(dataOverflow('comparison')).waitForDisplayed({ timeout: 15000 });
-    // Menu itself must remain interactive; only informational tooltips lose hit testing.
-    assert.ok((await observedControl(dataOverflow('comparison')))?.hittable);
-    await browser.keys('Escape');
+    try {
+      const comparison = $(dataOverflow('comparison'));
+      await comparison.waitForDisplayed({ timeout: 15000 });
+      // Comparison is present but intentionally disabled without a second pane.
+      assert.ok(await browser.execute(selector => document.querySelector(selector)?.matches(':disabled,[data-disabled],[aria-disabled="true"]') === true, dataOverflow('comparison')));
+      // An enabled actual menu item must still accept the pointer; don't try
+      // to hit-test a deliberately disabled item or start a calculation here.
+      const eligible = '[data-e2e-action="folder-size-all"]';
+      await $(eligible).waitForDisplayed({ timeout: 15000 });
+      await $(eligible).scrollIntoView();
+      await browser.waitUntil(async () => {
+        const before = await observedControl(eligible);
+        if (!before?.enabled || !before.hittable) return false;
+        await pointer([{ type: 'pointerMove', duration: 100, origin: 'viewport', x: before.x, y: before.y }]);
+        const after = await observedControl(eligible, before);
+        return after?.enabled && after.hittable && after.pointerHittable
+          && Math.abs(after.x - before.x) <= 1 && Math.abs(after.y - before.y) <= 1;
+      }, { timeout: 15000, interval: 150, timeoutMsg: 'Actual enabled Tools item must remain pointer-hittable.' });
+    }
+    finally { await closePopup(TOOLS_MENU); }
   });
 
   it('enables the existing selected LAN-share action only with a file selection, without exposing any data', async () => {
@@ -212,7 +249,7 @@ describe('Personal V2.5 RustyFiles-inspired real command toolbar', () => {
     await waitEntries([fixture.alpha]);
     await input.setValue('');
     await waitEntries([fixture.alpha, fixture.beta, fixture.empty, fixture.nested]);
-    await browser.keys('Escape');
+    await closePopup(FILTER_MENU);
   });
 
   it('calculates all eligible direct child folder sizes through the real Tools action', async () => {
@@ -222,6 +259,7 @@ describe('Personal V2.5 RustyFiles-inspired real command toolbar', () => {
     normalize(fixture.nested)), 'Fresh untouched folder must not be silently scanned before an explicit action.');
     await clickControl(TOOLS);
     await clickControl('[data-e2e-action="folder-size-all"]');
+    await closePopup(TOOLS_MENU);
     // Read only the native result actually displayed by the list's folder size
     // cell. The fixture has exactly one ordinary direct child folder.
     await browser.waitUntil(async () => browser.execute(({ target, expectedBytes }) => {
@@ -242,7 +280,7 @@ describe('Personal V2.5 RustyFiles-inspired real command toolbar', () => {
         && (await summary.getAttribute('data-partial')) === '0'
         && (await summary.getAttribute('data-failed')) === '0';
     }, { timeout: 10000, interval: 150, timeoutMsg: 'Folder-size batch did not report actual complete result.' });
-    await browser.keys('Escape');
+    await closePopup(TOOLS_MENU);
     assert.equal(fs.readFileSync(fixture.nestedFile, 'utf8'), 'nested only');
     assert.equal(fs.readFileSync(fixture.alpha, 'utf8'), 'abc');
   });

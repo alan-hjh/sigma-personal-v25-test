@@ -50,7 +50,21 @@ describe('Personal V2.5 actual settings search', () => {
   it('finds the actual typography control using an English and a Chinese query', async () => {
     for (const [query, keyboard] of [['font size', true], ['全局字号', false]]) {
       await searchFor(query, 'fonts', keyboard);
-      assert.equal(await $('[data-e2e-action="global-font-size"]').isDisplayed(), true);
+      const slider = '[data-e2e-action="global-font-size"]';
+      // Search has already focused the target. Its actual card must no longer
+      // be held invisible by a category entrance stagger animation.
+      const target = await browser.execute(selector => {
+        const input = document.querySelector(selector);
+        const card = input?.closest('.settings-view-item');
+        if (!input || !card) return null;
+        const rect = input.getBoundingClientRect();
+        const style = getComputedStyle(card);
+        return { animation: style.animationName, opacity: Number(style.opacity), focused: document.activeElement === input,
+          inViewport: rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < innerHeight,
+          hit: input.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)) };
+      }, slider);
+      assert.ok(target && target.animation === 'none' && target.opacity === 1 && target.focused && target.inViewport && target.hit, JSON.stringify(target));
+      await $(slider).waitForDisplayed({ timeout: 15000 });
       assert.equal(await $('[data-e2e-settings-category="appearance"]').getAttribute('aria-current'), 'page');
     }
   });

@@ -13,22 +13,26 @@ const MENU = '.file-browser-context-menu[data-state="open"]';
 const ACTION = action => MENU + ' [data-e2e-context-action="' + action + '"]';
 let fixture;
 
-async function pointFor(selector, path) {
-  return browser.execute((sel, target) => {
+async function pointFor(selector, path, point = null) {
+  return browser.execute((sel, target, point) => {
     const normalize = value => String(value ?? '').replaceAll('\\', '/').replace(/\/$/, '').toLowerCase();
     const element = [...document.querySelectorAll(sel)].find(node =>
       (!target || normalize(node.getAttribute('data-entry-path')) === target)
       && node.getBoundingClientRect().width > 0 && node.getBoundingClientRect().height > 0);
     if (!element) return null;
-    const child = element.querySelector('.file-browser-list-view__entry-text,.file-browser-grid-card__name') ?? element;
+    const child = element.querySelector('.file-browser-list-view__entry-text,.file-browser-grid-card__name,.tab__title') ?? element;
     const rect = child.getBoundingClientRect();
-    for (let y = Math.floor((rect.top + rect.bottom) / 2); y < rect.bottom; y += 3) {
+    const hits = ({ x, y }) => x >= 0 && x < innerWidth && y >= 0 && y < innerHeight
+      && rect.left <= x && x < rect.right && rect.top <= y && y < rect.bottom
+      && child.contains(document.elementFromPoint(x, y));
+    if (point) return hits(point) ? point : null;
+    for (let y = Math.floor(rect.top + 2); y < rect.bottom; y += 3) {
       for (let x = Math.floor(rect.left + 3); x < Math.min(rect.right, innerWidth); x += 3) {
-        if (x >= 0 && y >= 0 && y < innerHeight && element.contains(document.elementFromPoint(x, y))) return { x, y };
+        if (hits({ x, y })) return { x, y };
       }
     }
     return null;
-  }, selector, path && norm(path));
+  }, selector, path && norm(path), point);
 }
 
 async function click(selector, { path, right = false, control = false } = {}) {
@@ -39,7 +43,7 @@ async function click(selector, { path, right = false, control = false } = {}) {
     if (!point) return false;
     await browser.performActions([{ type: 'pointer', id, parameters: { pointerType: 'mouse' },
       actions: [{ type: 'pointerMove', origin: 'viewport', ...point, duration: 100 }] }]);
-    return !!await pointFor(selector, path);
+    return !!await pointFor(selector, path, point);
   }, { timeout: 12000, interval: 150, timeoutMsg: 'No real pointer hit for ' + selector });
   try {
     if (control) await browser.performActions([{ type: 'key', id: 'personalV25ContextKey', actions: [{ type: 'keyDown', value: '\uE009' }] }]);
@@ -59,6 +63,20 @@ async function navigate(destination) {
   await browser.keys('Enter');
   await browser.waitUntil(async () => norm(await getNavigatorCurrentPath()) === norm(destination), {timeout: 30000});
   await waitForNavigatorDirectoryListing();
+}
+
+async function closeMenus() {
+  // Menu and submenu may be independent Reka portal nodes. Real Escape may
+  // first close the submenu; only proceed once open menus actually disappear.
+  const open = () => browser.execute(() => document.querySelectorAll('[role="menu"][data-state="open"]').length);
+  for (let i = 0; i < 3 && await open(); i++) {
+    const count = await open();
+    await browser.keys('Escape');
+    await browser.waitUntil(async () => await open() < count, { timeout: 8000, interval: 100, timeoutMsg: 'Real menu failed to close on Escape' });
+  }
+  await browser.waitUntil(async () => browser.execute(() => !document.querySelector('[role="menu"][data-state]')), {
+    timeout: 12000, interval: 100, timeoutMsg: 'Context menu portal did not finish closing.',
+  });
 }
 
 async function menuKind(kind) {
@@ -86,7 +104,7 @@ describe('Personal V2.5 compact context menus', () => {
     await navigate(fixture.left);
   });
 
-  afterEach(async () => { await browser.keys('Escape'); await browser.releaseActions(); });
+  afterEach(async () => { await browser.releaseActions(); await closeMenus(); });
   after(async () => {
     if (!fixture) return;
     try {
@@ -107,7 +125,7 @@ describe('Personal V2.5 compact context menus', () => {
     await hasAction('md5');
     await noAction('rename');
     await noAction('open');
-    await browser.keys('Escape');
+    await closeMenus();
     await click(ROW, { path: fixture.empty, right: true });
     await menuKind('file');
     await selection([fixture.empty]);
@@ -170,10 +188,31 @@ describe('Personal V2.5 compact context menus', () => {
     const drive = $('[data-e2e-context-kind="sidebar-drive"]');
     await drive.waitForDisplayed({ timeout: 12000 });
     assert.ok(await drive.$('[data-e2e-context-action="newTab"]').isDisplayed());
-    await browser.keys('Escape');
-    await click('.tab-bar .tab', { right: true });
+    await closeMenus();
+    await click('.window-toolbar .tab-bar .tab[is-active="true"]', { right: true });
     const tab = $('[data-e2e-context-kind="tab"]');
     await tab.waitForDisplayed({ timeout: 12000 });
     assert.ok(await tab.$('[data-e2e-context-action="close-tab"]').isDisplayed());
+  });
+
+  it('keeps the actual active tab and new-tab control on repeated route return', async () => {
+    for (const page of [
+      { selector: 'button.nav-sidebar-item[value="home"]', path: '/' },
+      { selector: 'button.nav-sidebar-item[data-e2e-page="settings"]', path: '/settings' },
+      { selector: 'button.nav-sidebar-item[value="home"]', path: '/' },
+    ]) {
+      await click(page.selector);
+      await waitForPathname(page.path);
+      await browser.waitUntil(async () => !await $('.window-toolbar .tab-bar').isExisting(), { timeout: 10000 });
+      await openNavigatorFromSidebar();
+      await waitForNavigatorDirectoryListing();
+      await browser.waitUntil(async () => norm(await getNavigatorCurrentPath()) === norm(fixture.left), { timeout: 30000 });
+      await browser.waitUntil(async () => {
+        const active = await pointFor('.window-toolbar .tab-bar .tab[is-active="true"]');
+        const plus = await pointFor('.window-toolbar .tab-bar .tab-bar__add-tab-button');
+        return !!active && !!plus;
+      }, { timeout: 15000, interval: 100, timeoutMsg: 'Actual tab rail or new-tab button disappeared on navigator return.' });
+      assert.equal(await browser.execute(() => document.querySelectorAll('.window-toolbar .tab-bar').length), 1);
+    }
   });
 });

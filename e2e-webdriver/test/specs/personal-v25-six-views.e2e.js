@@ -11,6 +11,7 @@ import {
 import { createPersonalFixture } from '../helpers/personal-v24-fixture.js';
 
 const PANEL = '[data-e2e-action="view-layout-panel"]';
+const LAYOUT_MENU = '.personal-layout-panel';
 const ACTIVE_NAV = '[data-e2e-root="personal-v22-navigation"] .file-browser-toolbar[data-active-path]';
 const normalize = value => String(value ?? '').replaceAll('\\', '/').replace(/\/$/, '').toLowerCase();
 let fixture;
@@ -55,10 +56,21 @@ async function navigate(folder) {
   await waitForNavigatorDirectoryListing();
 }
 
+async function closeLayoutPanel() {
+  const panel = $(LAYOUT_MENU);
+  if (await panel.isExisting() && await panel.getAttribute('data-state') === 'open') await browser.keys('Escape');
+  await panel.waitForExist({ reverse: true, timeout: 15000 });
+}
+
 async function showLayoutPanel() {
   const trigger = $(PANEL);
   await trigger.waitForDisplayed({ timeout: 15000 });
-  if (!await $('[data-layout-choice="list"]').isDisplayed()) await trigger.click();
+  if (await trigger.getAttribute('aria-expanded') !== 'true') {
+    await $(LAYOUT_MENU).waitForExist({ reverse: true, timeout: 15000 });
+    await trigger.waitForClickable({ timeout: 15000 });
+    await trigger.click();
+  }
+  await $(LAYOUT_MENU + '[data-state="open"]').waitForDisplayed({ timeout: 15000 });
   await $('[data-layout-choice="list"]').waitForDisplayed({ timeout: 15000 });
 }
 
@@ -89,14 +101,17 @@ function readView(folder) {
 
 async function choose(mode, folder) {
   await showLayoutPanel();
-  const tile = $(`[data-layout-choice="${mode}"]`);
-  await tile.click();
-  await browser.waitUntil(async () => {
-    const view = await readView(folder);
-    return view?.mode === mode && view.count > 0;
-  }, { timeout: 15000, timeoutMsg: 'Actual rendered view did not change: ' + mode });
-  await browser.keys('Escape');
-  return readView(folder);
+  try {
+    const tile = $(`[data-layout-choice="${mode}"]`);
+    await tile.waitForClickable({ timeout: 15000 });
+    await tile.click();
+    await browser.waitUntil(async () => {
+      const view = await readView(folder);
+      return view?.mode === mode && view.count > 0;
+    }, { timeout: 15000, timeoutMsg: 'Actual rendered view did not change: ' + mode });
+    return await readView(folder);
+  }
+  finally { await closeLayoutPanel(); }
 }
 
 describe('Personal V2.5 six actual folder views', () => {
@@ -107,6 +122,7 @@ describe('Personal V2.5 six actual folder views', () => {
     await openNavigatorFromSidebar();
     await navigate(fixture.left);
   });
+  afterEach(closeLayoutPanel);
   after(async () => {
     if (fixture) {
       // Leave the created folder before deleting only its known fixture files.
@@ -131,9 +147,15 @@ describe('Personal V2.5 six actual folder views', () => {
     const selectedStyle = await browser.execute(() => {
       const row = document.querySelector('.file-browser-list-view__entry[data-selected]');
       const style = row && getComputedStyle(row, '::before');
-      return style ? { bar: style.borderInlineStartWidth, color: style.borderInlineStartColor, background: style.backgroundColor, pointerEvents: style.pointerEvents } : null;
+      return style ? { bar: Number.parseFloat(style.borderInlineStartWidth), dpr: devicePixelRatio, color: style.borderInlineStartColor, background: style.backgroundColor, pointerEvents: style.pointerEvents } : null;
     });
-    assert.equal(selectedStyle?.bar, '3px');
+    // CSS border widths are snapped to physical pixels: 3 CSS px at 119.79%
+    // DPI is 3.59 device px, and WebView2 may report 3 or 4 device pixels.
+    const actualPhysical = selectedStyle?.bar * selectedStyle?.dpr;
+    const desiredPhysical = 3 * selectedStyle?.dpr;
+    assert.ok(selectedStyle?.bar > 0 && selectedStyle?.dpr > 0
+      && actualPhysical >= Math.floor(desiredPhysical) - 0.02
+      && actualPhysical <= Math.ceil(desiredPhysical) + 0.02, JSON.stringify(selectedStyle));
     assert.equal(selectedStyle?.color, 'rgb(130, 201, 246)');
     assert.notEqual(selectedStyle?.background, 'rgba(0, 0, 0, 0)');
     assert.equal(selectedStyle?.pointerEvents, 'none');
@@ -172,7 +194,7 @@ describe('Personal V2.5 six actual folder views', () => {
     await slider.waitForDisplayed({ timeout: 15000 });
     await slider.click();
     await browser.keys('End');
-    await browser.keys('Escape');
+    await closeLayoutPanel();
     await browser.waitUntil(async () => (await readView(fixture.left))?.height > initial.height, { timeout: 15000 });
     const bigger = (await readView(fixture.left)).height;
     await choose('cards', fixture.left);
