@@ -14,7 +14,21 @@ import {
 } from '@tauri-apps/api/path';
 import type { Component } from 'vue';
 import normalizePath from '@/utils/normalize-path';
-import * as LucideIcons from '@lucide/vue';
+import {
+  HomeIcon, MonitorIcon, DownloadIcon, FileTextIcon, ImageIcon,
+  VideoIcon, MusicIcon, FolderIcon, FolderOpenIcon, FileIcon,
+  ArchiveIcon, BookIcon, BookmarkIcon, BoxIcon, BriefcaseIcon,
+  CameraIcon, CloudIcon, CodeIcon, CoffeeIcon, CompassIcon,
+  CpuIcon, DatabaseIcon, FilmIcon, GamepadIcon, GiftIcon,
+  GlobeIcon, HeartIcon, InboxIcon, LayersIcon, LibraryIcon,
+  MailIcon, MapIcon, MicIcon, PackageIcon, PaletteIcon,
+  PenToolIcon, PhoneIcon, PieChartIcon, PrinterIcon, RadioIcon,
+  RocketIcon, SaveIcon, ScissorsIcon, ServerIcon, SettingsIcon,
+  ShieldIcon, ShoppingBagIcon, StarIcon, SunIcon, TerminalIcon,
+  TruckIcon, TvIcon, UmbrellaIcon, UserIcon, WalletIcon,
+  WifiIcon, ZapIcon,
+} from '@lucide/vue';
+import { getDirectoryLucideIcon, resolveLucideIconExportName } from '@/utils/lucide-icons';
 import { useUserSettingsStore } from '@/stores/storage/user-settings';
 import type { UserDirectoryCustomization, UserDirectoriesCustomizations } from '@/types/user-settings';
 import uniqueId from '@/utils/unique-id';
@@ -35,71 +49,90 @@ interface UserDirectoryDefinition {
   pathFn: () => Promise<string>;
 }
 
-export const userDirectoryIconNames = [
-  'HomeIcon',
-  'MonitorIcon',
-  'DownloadIcon',
-  'FileTextIcon',
-  'ImageIcon',
-  'VideoIcon',
-  'MusicIcon',
-  'FolderIcon',
-  'FolderOpenIcon',
-  'FileIcon',
-  'ArchiveIcon',
-  'BookIcon',
-  'BookmarkIcon',
-  'BoxIcon',
-  'BriefcaseIcon',
-  'CameraIcon',
-  'CloudIcon',
-  'CodeIcon',
-  'CoffeeIcon',
-  'CompassIcon',
-  'CpuIcon',
-  'DatabaseIcon',
-  'FilmIcon',
-  'GamepadIcon',
-  'GiftIcon',
-  'GlobeIcon',
-  'HeartIcon',
-  'InboxIcon',
-  'LayersIcon',
-  'LibraryIcon',
-  'MailIcon',
-  'MapIcon',
-  'MicIcon',
-  'PackageIcon',
-  'PaletteIcon',
-  'PenToolIcon',
-  'PhoneIcon',
-  'PieChartIcon',
-  'PrinterIcon',
-  'RadioIcon',
-  'RocketIcon',
-  'SaveIcon',
-  'ScissorsIcon',
-  'ServerIcon',
-  'SettingsIcon',
-  'ShieldIcon',
-  'ShoppingBagIcon',
-  'StarIcon',
-  'SunIcon',
-  'TerminalIcon',
-  'TruckIcon',
-  'TvIcon',
-  'UmbrellaIcon',
-  'UserIcon',
-  'WalletIcon',
-  'WifiIcon',
-  'ZapIcon',
-] as const;
+// Only the UI's established 57 picker choices are immediate named imports.
+// Any older stored custom icon/alias still resolves from its individual lazy
+// module, and an unknown name uses the same ordinary Folder icon as before.
+const userDirectoryIcons = {
+  HomeIcon,
+  MonitorIcon,
+  DownloadIcon,
+  FileTextIcon,
+  ImageIcon,
+  VideoIcon,
+  MusicIcon,
+  FolderIcon,
+  FolderOpenIcon,
+  FileIcon,
+  ArchiveIcon,
+  BookIcon,
+  BookmarkIcon,
+  BoxIcon,
+  BriefcaseIcon,
+  CameraIcon,
+  CloudIcon,
+  CodeIcon,
+  CoffeeIcon,
+  CompassIcon,
+  CpuIcon,
+  DatabaseIcon,
+  FilmIcon,
+  GamepadIcon,
+  GiftIcon,
+  GlobeIcon,
+  HeartIcon,
+  InboxIcon,
+  LayersIcon,
+  LibraryIcon,
+  MailIcon,
+  MapIcon,
+  MicIcon,
+  PackageIcon,
+  PaletteIcon,
+  PenToolIcon,
+  PhoneIcon,
+  PieChartIcon,
+  PrinterIcon,
+  RadioIcon,
+  RocketIcon,
+  SaveIcon,
+  ScissorsIcon,
+  ServerIcon,
+  SettingsIcon,
+  ShieldIcon,
+  ShoppingBagIcon,
+  StarIcon,
+  SunIcon,
+  TerminalIcon,
+  TruckIcon,
+  TvIcon,
+  UmbrellaIcon,
+  UserIcon,
+  WalletIcon,
+  WifiIcon,
+  ZapIcon,
+} as const satisfies Record<string, Component>;
 
-export type UserDirectoryIconName = typeof userDirectoryIconNames[number];
+export type UserDirectoryIconName = keyof typeof userDirectoryIcons;
+export const userDirectoryIconNames = Object.keys(userDirectoryIcons) as UserDirectoryIconName[];
+
+const immediateIconsByModule = new Map<string, Component>();
+
+for (const name of userDirectoryIconNames) {
+  const moduleName = resolveLucideIconExportName(name);
+
+  if (moduleName) immediateIconsByModule.set(moduleName, userDirectoryIcons[name]);
+}
 
 export function getIconComponent(iconName: string): Component {
-  const icons = LucideIcons as unknown as Record<string, Component>;
-  return icons[iconName] || LucideIcons.FolderIcon;
+  if (Object.hasOwn(userDirectoryIcons, iconName)) {
+    return userDirectoryIcons[iconName as UserDirectoryIconName];
+  }
+
+  const moduleName = resolveLucideIconExportName(iconName);
+
+  if (!moduleName) return FolderIcon;
+
+  return immediateIconsByModule.get(moduleName) ?? getDirectoryLucideIcon(moduleName) ?? FolderIcon;
 }
 
 function isBuiltInDirectoryId(directoryId: string): boolean {

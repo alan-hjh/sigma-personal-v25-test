@@ -75,7 +75,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Frontend tests failed' }
           npm run build-only 2>&1 | Tee-Object (Join-Path $env:SFM_CI_ROOT 'reports\vite.txt')
           if ($LASTEXITCODE -ne 0) { throw 'Vite production failed' }
-          '- Frontend TypeScript, ESLint, Stylelint, Vitest and Vite production: **PASS**.' >> $env:GITHUB_STEP_SUMMARY
+          node scripts/check-startup-preloads.mjs dist 2>&1 | Tee-Object (Join-Path $env:SFM_CI_ROOT 'reports\startup-bundle.txt')
+          if ($LASTEXITCODE -ne 0) { throw 'Startup module preload budget regressed' }
+          '- Frontend TypeScript, ESLint, Stylelint, Vitest, Vite production and startup asset budget: **PASS**.' >> $env:GITHUB_STEP_SUMMARY
       - name: All native Rust library tests (isolated synthetic registry only)
         run: |
           cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --test-threads=1 2>&1 | Tee-Object (Join-Path $env:SFM_CI_ROOT 'reports\rust.txt')

@@ -8,7 +8,8 @@ import {
   h,
   type Component,
 } from 'vue';
-import { Blocks } from '@lucide/vue';
+import { Blocks, FolderIcon } from '@lucide/vue';
+import { lucideIconExportAliases } from './lucide-icon-export-aliases';
 
 interface IconModule {
   default?: Component;
@@ -29,6 +30,7 @@ const iconModules = import.meta.glob<IconModule>([
 ]);
 
 const iconModuleLoaders = new Map<string, IconModuleLoader>();
+const exactIconExportNames = new Map<string, string>();
 
 for (const [modulePath, loader] of Object.entries(iconModules)) {
   const normalizedPath = modulePath.replace(/\\/g, '/');
@@ -40,6 +42,7 @@ for (const [modulePath, loader] of Object.entries(iconModules)) {
   }
 
   const pascalName = toPascalCase(kebabName);
+  exactIconExportNames.set(pascalName, kebabName);
   const aliases = [
     kebabName,
     pascalName,
@@ -51,6 +54,24 @@ for (const [modulePath, loader] of Object.entries(iconModules)) {
       iconModuleLoaders.set(alias, loader);
     }
   }
+}
+
+for (const [alias, kebabName] of Object.entries(lucideIconExportAliases)) {
+  if (iconModuleLoaders.has(kebabName)) exactIconExportNames.set(alias, kebabName);
+}
+
+// Directory customizations historically resolved exact names in the entire
+// Lucide namespace, including deprecated names, *Icon, and Lucide* aliases.
+// Preserve that exact lookup without importing every icon at startup.
+export function resolveLucideIconExportName(name: string): string | undefined {
+  if (!name || typeof name !== 'string') return undefined;
+  const baseName = name.startsWith('Lucide')
+    ? name.slice('Lucide'.length)
+    : name.endsWith('Icon')
+      ? name.slice(0, -'Icon'.length)
+      : name;
+
+  return exactIconExportNames.get(baseName);
 }
 
 const LucideIconLoading = defineComponent({
@@ -86,6 +107,7 @@ function toKebabCase(name: string): string {
 
 export function createLucideIconResolver(
   moduleLoaders: ReadonlyMap<string, IconModuleLoader>,
+  fallbackIcon: Component = Blocks,
 ): (name: string) => Component | undefined {
   const iconWrappers = new Map<IconModuleLoader, Component>();
 
@@ -121,14 +143,14 @@ export function createLucideIconResolver(
 
           if (!iconModule.default) {
             console.error(`Lucide icon module "${baseName}" has no default export.`);
-            return Blocks;
+            return fallbackIcon;
           }
 
           return iconModule.default;
         }
         catch (loadError) {
           console.error(`Failed to load Lucide icon "${baseName}":`, loadError);
-          return Blocks;
+          return fallbackIcon;
         }
       },
       loadingComponent: LucideIconLoading,
@@ -145,3 +167,4 @@ export function createLucideIconResolver(
 }
 
 export const getLucideIcon = createLucideIconResolver(iconModuleLoaders);
+export const getDirectoryLucideIcon = createLucideIconResolver(iconModuleLoaders, FolderIcon);
